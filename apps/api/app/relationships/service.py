@@ -8,13 +8,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import combinations
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.enums import IndicatorType, RelationshipStrength
 from app.db.models import Campaign, CampaignCase, CaseIndicator, Email, Indicator, InvestigationCase, Relationship
+from app.integrations.threat_intel.local import normalize_url
 
 
 @dataclass(frozen=True)
@@ -35,8 +36,7 @@ def _domain(address: str | None) -> str | None:
 
 
 def _normalize_url(value: str) -> str:
-    parsed = urlsplit(value)
-    return urlunsplit((parsed.scheme.lower(), (parsed.hostname or "").lower(), parsed.path or "/", parsed.query, ""))
+    return normalize_url(value)
 
 
 def _url_pattern(value: str) -> str:

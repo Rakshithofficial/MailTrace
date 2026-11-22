@@ -16,6 +16,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.db.enums import AnalysisStatus
 from app.db.models import AnalysisRun, Campaign, InvestigationCase, Relationship, Report
 from app.integrations.explanation.base import ExplanationResult
 
@@ -70,6 +71,11 @@ class ReportService:
                 "recommendations": [_safe(item, 300) for item in explanation_data.get("recommendations", [])],
             }
         timeline = self._timeline(case, latest_analysis, generated_at)
+        completed_no_category_finding = (
+            "Analysis completed; no matching findings were produced."
+            if latest_analysis and latest_analysis.status == AnalysisStatus.COMPLETED
+            else None
+        )
         return {
             "report_version": "1.0",
             "generated_at": generated_at.isoformat(),
@@ -79,9 +85,10 @@ class ReportService:
                 "investigation_timestamp": _section(generated_at.isoformat()),
                 "email_summary": _section(self._email_summary(email)),
                 "sender_recipient_information": _section(self._sender_recipients(email)),
-                "header_findings": _section([item for item in findings if item["category"] == "HEADER"]),
-                "authentication_findings": _section([item for item in findings if item["category"] == "AUTHENTICATION"]),
-                "url_domain_findings": _section([item for item in findings if item["category"] in {"URL", "DOMAIN"}]),
+                "header_findings": _section([item for item in findings if item["category"] == "HEADER"], note=completed_no_category_finding),
+                "authentication_findings": _section([item for item in findings if item["category"] == "AUTHENTICATION"], note=completed_no_category_finding),
+                "url_domain_findings": _section([item for item in findings if item["category"] in {"URL", "DOMAIN"}], note=completed_no_category_finding),
+                "threat_intelligence_findings": _section([item for item in findings if item["category"] == "THREAT_INTELLIGENCE"], note=completed_no_category_finding),
                 "attachment_information": _section(self._attachments(email)),
                 "infrastructure_intelligence": _section(analysis_result.get("infrastructure"), note="No local or optional infrastructure context was stored."),
                 "related_cases": _section([self._relationship(item) for item in relationships]),
@@ -140,7 +147,14 @@ class ReportService:
             "description": _safe(finding.description),
             "severity": finding.severity.value,
             "score_contribution": finding.score_contribution,
-            "evidence": [{"id": item.id, "type": item.evidence_type, "location": _safe(item.location), "reference": _safe(item.value)} for item in finding.evidence],
+            "evidence": [{
+                "id": item.id,
+                "type": item.evidence_type,
+                "location": _safe(item.location),
+                "reference": _safe(item.value),
+                "source": _safe((item.evidence_metadata or {}).get("source")),
+                "limitations": _safe((item.evidence_metadata or {}).get("limitations")),
+            } for item in finding.evidence],
         }
 
     @staticmethod

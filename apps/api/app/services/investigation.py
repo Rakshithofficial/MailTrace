@@ -14,7 +14,7 @@ from app.analyzers.content import analyze_content
 from app.analyzers.domains import analyze_domains
 from app.analyzers.headers import analyze_headers
 from app.analyzers.sender import analyze_sender
-from app.analyzers.types import Finding
+from app.analyzers.types import Evidence, Finding
 from app.analyzers.urls import analyze_urls
 from app.db.enums import AnalysisStatus, CaseStatus, Severity, Verdict
 from app.db.models import AnalysisRun, Email, FindingEvidence, HeaderEvidence, InvestigationCase
@@ -23,6 +23,7 @@ from app.integrations.explanation.hosted import HostedLLMProvider
 from app.integrations.explanation.local import LocalModelProvider
 from app.integrations.explanation.service import ExplanationService
 from app.integrations.threat_intel.base import IndicatorLookup
+from app.integrations.threat_intel.local import normalize_url
 from app.integrations.threat_intel.service import ThreatIntelService
 from app.intake.parser import ParsedEmail, parse_email
 from app.intake.storage import remove_raw_email, store_raw_email
@@ -61,19 +62,20 @@ class InvestigationService:
         try:
             case = self._create_case(parsed, filename, title, analyst_note, raw_reference)
             findings = self._run_local_analysis(parsed)
-            self._persist_findings(case, findings)
             relationship_service = RelationshipService(self.session)
             relationship_service.index_case(case)
 
             indicators = [IndicatorLookup(indicator.type.value, indicator.normalized_value) for indicator in case.indicators]
             enrichment = self.threat_intel.enrich(indicators)
+            findings.extend(_threat_intelligence_findings(parsed, enrichment))
+            self._persist_findings(case, findings)
             relationships = relationship_service.relate_case(case)
             campaign = relationship_service.group_possible_campaign(case)
 
             risk = self.risk_engine.score(findings)
             case.risk_score = risk.score
             case.severity = risk.severity
-            case.verdict = Verdict.BENIGN if not findings else Verdict.SUSPICIOUS
+            case.verdict = Verdict.INCONCLUSIVE if not findings else Verdict.SUSPICIOUS
 
             recommendations = RecommendationService().generate(self.session, case, findings)
             explanation_input = ExplanationInput.from_risk_result(risk)
@@ -165,7 +167,18 @@ class InvestigationService:
                 score_contribution=finding.score_contribution,
                 confidence=finding.confidence,
             )
-            stored.evidence = [FindingEvidence(evidence_type=item.type, value=item.value, location=item.location) for item in finding.evidence]
+            stored.evidence = [
+                FindingEvidence(
+                    evidence_type=item.type,
+                    value=item.value,
+                    location=item.location,
+                    evidence_metadata={
+                        "source": item.source,
+                        "limitations": item.limitations,
+                    },
+                )
+                for item in finding.evidence
+            ]
             self.session.add(stored)
         self.session.flush()
 
@@ -193,6 +206,57 @@ def _campaign_payload(campaign: Any) -> dict[str, Any] | None:
 
 def _recommendation_payload(recommendation: Any) -> dict[str, Any]:
     return {"id": recommendation.id, "action": recommendation.action, "reason": recommendation.reason, "priority": recommendation.priority.value, "evidence_reference": recommendation.evidence_reference}
+
+
+def _threat_intelligence_findings(parsed: ParsedEmail, enrichment: Any) -> list[Finding]:
+    locations: dict[str, str] = {}
+    for item in parsed.urls:
+        normalized = normalize_url(str(item.get("value", "")))
+        if normalized:
+            locations.setdefault(normalized, str(item.get("location", "body")))
+
+    findings: list[Finding] = []
+    seen: set[tuple[str, str]] = set()
+    for provider in enrichment.providers:
+        if provider.source != "local" or provider.status != "available":
+            continue
+        result = provider.result
+        if result.get("verdict") != "confirmed_phishing" or not result.get("matches"):
+            continue
+        matched_url = str(result.get("url") or provider.normalized_value)
+        phish_id = str(result.get("phish_id", ""))
+        identity = (phish_id, matched_url)
+        if not phish_id or identity in seen:
+            continue
+        seen.add(identity)
+        location = locations.get(normalize_url(matched_url), "body")
+        verification_time = str(result.get("verification_time", ""))
+        verified = str(result.get("verified", ""))
+        limitations = (
+            f"PhishTank ID={phish_id}; verified={verified}; "
+            f"verification_time={verification_time}"
+        )
+        findings.append(
+            Finding(
+                rule_id="PT-001",
+                category="THREAT_INTELLIGENCE",
+                title="Confirmed phishing URL",
+                description="The extracted URL exactly matches a verified record in the local PhishTank dataset.",
+                severity="HIGH",
+                score_contribution=25,
+                confidence=0.99,
+                evidence=[
+                    Evidence(
+                        type="url",
+                        value=matched_url,
+                        location=location,
+                        source="phishtank",
+                        limitations=limitations,
+                    )
+                ],
+            )
+        )
+    return findings
 
 
 def _case_payload(case: InvestigationCase, analysis_result: dict[str, Any]) -> dict[str, Any]:

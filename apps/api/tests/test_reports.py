@@ -69,7 +69,7 @@ def test_report_contains_required_sections_without_raw_sensitive_content(tmp_pat
     report = ReportService(session, tmp_path).build("report-case")
 
     sections = report["sections"]
-    required = {"case", "investigation_timestamp", "email_summary", "sender_recipient_information", "header_findings", "authentication_findings", "url_domain_findings", "attachment_information", "infrastructure_intelligence", "related_cases", "campaign_information", "risk", "contributing_evidence", "explanation", "recommended_response", "investigation_timeline"}
+    required = {"case", "investigation_timestamp", "email_summary", "sender_recipient_information", "header_findings", "authentication_findings", "url_domain_findings", "threat_intelligence_findings", "attachment_information", "infrastructure_intelligence", "related_cases", "campaign_information", "risk", "contributing_evidence", "explanation", "recommended_response", "investigation_timeline"}
     assert required.issubset(sections)
     serialized = str(report)
     assert "Sensitive body content" not in serialized
