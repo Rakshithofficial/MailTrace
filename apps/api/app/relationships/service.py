@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from itertools import combinations
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -81,6 +82,18 @@ def _specs(email: Email) -> list[IndicatorSpec]:
         signature = hashlib.sha256(" ".join(sorted(tokens)).encode("utf-8")).hexdigest()
         specs.append(IndicatorSpec(IndicatorType.HASH, f"content:{signature}", f"content:{signature}", "content_signature"))
     return specs
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalize stored and in-memory timestamps to UTC for comparison.
+
+    SQLite does not preserve timezone metadata for DateTime columns. In this
+    application, persisted case timestamps are UTC, so a naive value loaded
+    from SQLite is interpreted as UTC rather than as local time.
+    """
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class RelationshipService:
@@ -216,11 +229,12 @@ class RelationshipService:
             if {member.id for member in campaign.cases} == component:
                 return campaign
         members = list(self.session.scalars(select(InvestigationCase).where(InvestigationCase.id.in_(component))))
+        member_timestamps = [_as_utc(member.created_at) for member in members]
         campaign = Campaign(
             name="Possible campaign: shared indicators",
             confidence=0.95,
-            first_seen=min(member.created_at for member in members),
-            last_seen=max(member.created_at for member in members),
+            first_seen=min(member_timestamps),
+            last_seen=max(member_timestamps),
             cases=members,
         )
         self.session.add(campaign)

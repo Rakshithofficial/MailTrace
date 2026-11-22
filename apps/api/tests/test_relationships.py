@@ -68,6 +68,43 @@ def test_three_case_chain_creates_strong_relationships_and_possible_campaign():
     assert campaign.name.startswith("Possible campaign")
 
 
+def test_campaign_grouping_handles_sqlite_naive_and_aware_case_timestamps():
+    session = make_session()
+    start = datetime(2026, 9, 23, tzinfo=timezone.utc)
+    case_a = add_case(
+        session,
+        "mixed-a",
+        start,
+        "https://campaign.test/a",
+        "a" * 64,
+        "a@sender-a.test",
+    )
+    case_b = add_case(
+        session,
+        "mixed-b",
+        start + timedelta(minutes=1),
+        "https://campaign.test/b",
+        "b" * 64,
+        "b@sender-b.test",
+    )
+    service = RelationshipService(session)
+    service.index_case(case_a)
+    service.relate_case(case_b)
+
+    # Simulate an older case being reloaded from SQLite: SQLite drops tzinfo
+    # from DateTime values, while the newly-created case remains aware in memory.
+    session.expire(case_a, ["created_at"])
+
+    campaign = service.group_possible_campaign(case_b)
+
+    assert campaign is not None
+    assert campaign.first_seen == start
+    assert campaign.last_seen == start + timedelta(minutes=1)
+    assert campaign.first_seen.utcoffset() == timedelta(0)
+    assert campaign.last_seen.utcoffset() == timedelta(0)
+    assert {member.id for member in campaign.cases} == {"mixed-a", "mixed-b"}
+
+
 def test_related_case_api_returns_chain_edges_and_campaign(monkeypatch):
     session = make_session()
     start = datetime(2026, 9, 23, tzinfo=timezone.utc)
