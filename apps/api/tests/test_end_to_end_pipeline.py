@@ -100,3 +100,74 @@ Visit https://evil.test/login
     assert report["sections"]["threat_intelligence_findings"]["data"][0]["evidence"][0]["reference"] == "https://evil.test/login"
     assert pdf_path.exists()
     assert pdf_path.read_bytes().startswith(b"%PDF")
+
+
+def test_unmatched_phishtank_url_is_unknown_and_inconclusive(tmp_path):
+    csv_path = tmp_path / "phishtank.csv"
+    csv_path.write_text(
+        "phish_id,url,verified,verification_time\n"
+        "98765,https://evil.test/login,yes,2026-11-20T00:01:00Z\n",
+        encoding="utf-8",
+    )
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine, expire_on_commit=False)()
+    provider = LocalProvider(csv_path=csv_path)
+    service = InvestigationService(
+        session,
+        threat_intel=ThreatIntelService([provider]),
+        explanation=ExplanationService([], FallbackExplanationProvider()),
+        raw_root=tmp_path / "raw",
+        report_root=tmp_path / "reports",
+    )
+    eml = b"""From: sender@example.test
+To: analyst@example.test
+Subject: Controlled unmatched URL
+Date: Tue, 23 Sep 2026 10:00:00 +0000
+Message-ID: <unmatched@example.test>
+Received: from mx.example.test (192.0.2.10) by mail.example.test
+Authentication-Results: mail.example.test; spf=pass; dkim=pass; dmarc=pass
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="negative-boundary"
+
+--negative-boundary
+Content-Type: text/plain
+
+Please review https://example.test/resources/report.
+--negative-boundary
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename="review.txt"
+Content-Transfer-Encoding: base64
+
+UmV2aWV3IGRvY3VtZW50
+--negative-boundary--
+"""
+
+    result = service.investigate(eml, "unmatched-eml")
+    local_results = [
+        item
+        for item in result["analysis"]["enrichment"]["providers"]
+        if item["source"] == "local"
+    ]
+    stored_findings = session.scalars(
+        select(Finding).where(Finding.case_id == result["id"])
+    ).all()
+    report = json.loads(
+        Path(result["analysis"]["report"]["content_reference"]).read_text(
+            encoding="utf-8"
+        )
+    )
+
+    assert result["verdict"] == "INCONCLUSIVE"
+    assert result["risk_score"] == 0
+    assert result["severity"] == "LOW"
+    assert result["analysis"]["findings"] == []
+    assert all(finding.rule_id != "PT-001" for finding in stored_findings)
+    assert local_results
+    assert local_results[0]["status"] == "available"
+    assert local_results[0]["result"] == {"verdict": "unknown", "matches": []}
+    assert result["email"]["urls"][0]["value"] == "https://example.test/resources/report"
+    assert result["email"]["received"]
+    assert result["email"]["authentication_results"]
+    assert result["email"]["attachments"][0]["filename"] == "review.txt"
+    assert report["sections"]["case"]["data"]["verdict"] == "INCONCLUSIVE"
