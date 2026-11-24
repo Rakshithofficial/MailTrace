@@ -1,0 +1,16 @@
+# MailTrace Machine Learning Dependencies (Phase 1 through Phase 5)
+# Keep strictly isolated from apps/api/requirements.txt
+
+# Core Scientific & ML Libraries
+scikit-learn>=1.5.0,<2.0.0
+pandas>=2.2.0,<3.0.0
+numpy>=1.26.0,<3.0.0
+joblib>=1.4.0,<2.0.0
+
+# Domain & URL parsing
+# Note: Phase 1 includes a self-contained, zero-dependency offline PSL parser
+# in ml/src/psl.py that reads the local snapshot without external packages.
+tldextract>=5.1.0,<6.0.0
+
+# Testing & Performance Profiling
+pytest>=8.0.0,<9.0.0

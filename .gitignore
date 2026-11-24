@@ -43,3 +43,14 @@ apps/api/data/
 
 # TypeScript build cache
 *.tsbuildinfo
+
+# MailTrace ML local datasets
+/ml/data/raw/
+/ml/data/processed/
+/ml/data/splits/
+/ml/data/external/
+
+# Serialized ML models
+/ml/artifacts/*.joblib
+/ml/artifacts/**/*.joblib
+

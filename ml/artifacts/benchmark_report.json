@@ -1,0 +1,24 @@
+{
+  "benchmark_timestamp": "2026-11-24T09:10:43Z",
+  "sample_count": 1000,
+  "host_system": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+    "python_version": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]"
+  },
+  "latency_microseconds": {
+    "mean": 67.42,
+    "p50_median": 58.3,
+    "p95": 104.3,
+    "p99": 143.2,
+    "min": 42.2,
+    "max": 194.2
+  },
+  "latency_milliseconds": {
+    "mean": 0.0674,
+    "p95": 0.1043
+  },
+  "throughput_urls_per_sec": 14742.5,
+  "total_elapsed_sec": 0.0678
+}
