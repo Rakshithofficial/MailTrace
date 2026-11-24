@@ -96,6 +96,13 @@ Visit https://evil.test/login
     assert "PhishTank ID=98765" in evidence.evidence_metadata["limitations"]
     assert "verified=yes" in evidence.evidence_metadata["limitations"]
     assert "verification_time=2026-11-20T00:01:00Z" in evidence.evidence_metadata["limitations"]
+    block_recommendations = [
+        item
+        for item in result["analysis"]["recommendations"]
+        if item["action"] == "Block or quarantine the confirmed phishing URL"
+    ]
+    assert len(block_recommendations) == 1
+    assert block_recommendations[0]["evidence_reference"] == {"rule_ids": ["PT-001"]}
     assert report["sections"]["threat_intelligence_findings"]["status"] == "available"
     assert report["sections"]["threat_intelligence_findings"]["data"][0]["evidence"][0]["reference"] == "https://evil.test/login"
     assert pdf_path.exists()

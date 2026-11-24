@@ -75,7 +75,7 @@ class InvestigationService:
             risk = self.risk_engine.score(findings)
             case.risk_score = risk.score
             case.severity = risk.severity
-            case.verdict = Verdict.INCONCLUSIVE if not findings else Verdict.SUSPICIOUS
+            case.verdict = determine_verdict(findings)
 
             recommendations = RecommendationService().generate(self.session, case, findings)
             explanation_input = ExplanationInput.from_risk_result(risk)
@@ -188,6 +188,56 @@ def _configured_explanation_providers() -> list[Any]:
     if os.getenv("OLLAMA_ENABLED", "0").lower() in {"1", "true", "yes"} or os.getenv("OLLAMA_URL"):
         providers.append(LocalModelProvider())
     return providers
+
+
+WEAK_STRUCTURAL_RULES = {"HEADER-001", "HEADER-002", "SENDER-001"}
+CORROBORATING_CATEGORIES = {
+    "SENDER",
+    "AUTHENTICATION",
+    "URL",
+    "DOMAIN",
+    "ATTACHMENT",
+    "CONTENT",
+    "THREAT_INTELLIGENCE",
+}
+
+
+def determine_verdict(findings: Iterable[Finding]) -> Verdict:
+    """Use positive evidence, not finding count alone, to determine verdict."""
+    unique_findings: dict[tuple[str, str], Finding] = {}
+    for finding in findings:
+        identity = (finding.rule_id, finding.category.upper())
+        if identity not in unique_findings:
+            unique_findings[identity] = finding
+
+    if not unique_findings:
+        return Verdict.INCONCLUSIVE
+
+    for finding in unique_findings.values():
+        if finding.rule_id == "PT-001":
+            return Verdict.SUSPICIOUS
+        if (
+            finding.rule_id not in WEAK_STRUCTURAL_RULES
+            and finding.severity.upper() in {"HIGH", "CRITICAL"}
+        ):
+            return Verdict.SUSPICIOUS
+
+    corroborating = [
+        finding
+        for finding in unique_findings.values()
+        if finding.rule_id not in WEAK_STRUCTURAL_RULES
+        and finding.category.upper() in CORROBORATING_CATEGORIES
+    ]
+    categories = {finding.category.upper() for finding in corroborating}
+    corroborated_score = sum(
+        max(0, finding.score_contribution)
+        for finding in corroborating
+    )
+    distinct_rules = {finding.rule_id for finding in corroborating}
+    if len(distinct_rules) >= 2 and len(categories) >= 2 and corroborated_score >= 25:
+        return Verdict.SUSPICIOUS
+
+    return Verdict.INCONCLUSIVE
 
 
 def _indicator_payload(indicator: Any) -> dict[str, Any]:
